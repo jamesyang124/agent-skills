@@ -43,7 +43,7 @@ Skills that need per-repo values (Jira project key, Confluence space, ADO org, S
 
 It writes one file per topic (`sdd.md`, `code-structure.md`, `atlassian.md`, `azure-devops.md`, …) and an `## Agent skills` pointer in your `CLAUDE.md` or `AGENTS.md`. Credentials never go there; they stay in `~/.env.mcp-<name>` or OAuth.
 
-## All 19 Skills
+## All 20 Skills
 
 ### Setup
 
@@ -96,6 +96,7 @@ See the [SDD workflow guide](docs/sdd-workflow-spec-kit-native.md), [quick refer
 | Skill | What it does |
 |-------|--------------|
 | [agent-playtest](skills/agent-playtest/SKILL.md) | Evidence-grounded simulated playtests of web games and 3D worlds with browser subagents |
+| [perf-ticket-harness](skills/perf-ticket-harness/SKILL.md) | Evidence-first loop for performance / lock-contention tickets: verify the report, bench, findings, standalone POC, candidates, spec-kit implementation, bench-verified PR |
 
 ## Project Structure
 
