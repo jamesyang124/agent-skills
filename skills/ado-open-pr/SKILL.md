@@ -1,6 +1,6 @@
 ---
 name: ado-open-pr
-description: Create an Azure DevOps pull request for the current branch using the Azure DevOps MCP. Pushes the branch, generates the description via the generate-pr-notes contract, opens the PR against a target branch (default: the repo's PR target from the shared branch map, else the repo's ADO default branch), adds reviewers resolved from teams or explicit emails, and comments on the Jira ticket with the PR as a clickable link (opt out with --no-jira-comment). By default (opt out with --no-sync-spec) scans the committed diff against spec-kit/openspec docs and syncs drifted docs to match the code before opening the PR. Also by default (opt out with --no-review) runs a pre-PR review with lint and function-complexity measurements plus parallel clean-context reviewers (code, security, standards and spec, test coverage, minimal change and duplication), fixes accepted findings with the user, and rates how much human review the PR needs. Use when asked to open a PR, create an Azure DevOps PR, raise a pull request, or ship the current branch for review.
+description: "Create an Azure DevOps pull request for the current branch using the Azure DevOps MCP. Pushes the branch, generates the description via the generate-pr-notes contract, opens the PR against a target branch (default: the repo's PR target from the shared branch map, else the repo's ADO default branch), adds reviewers, and comments on the Jira ticket with the PR as a link (opt out with --no-jira-comment). By default (opt out with --no-sync-spec) scans the committed diff against spec-kit/openspec docs and syncs drifted docs to match the code before opening the PR. Also by default (opt out with --no-review) runs a pre-PR review with lint and function-complexity measurements plus parallel clean-context reviewers (code, security, standards and spec, test coverage, minimal change and duplication), fixes accepted findings with the user, and rates how much human review the PR needs. Use when asked to open a PR, create an Azure DevOps PR, raise a pull request, or ship the current branch for review."
 argument-hint: "[target-branch] [draft] [team] [reviewer-email...] [TICKET-123] [--title <text>] [--ado-project <name>] [--ado-repo <name>] [--no-sync-spec] [--no-review] [--review=<keys>] [--deep] [--no-release-notes] [--no-jira-comment] [--choice=<preview|fix|auto-fix|open>] [--fast] [--yes]"
 allowed-tools: Bash(git *), Bash(az *), Bash(python3 *), Bash(uvx lizard *), Bash(lizard *), Bash(brew install uv), Bash(pipx install lizard), Bash(golangci-lint *), Bash(pnpm exec eslint *), Bash(npx eslint *), Bash(mix format *), Read, Edit, Agent, mcp__azure-devops-mcp__repo_repository, mcp__azure-devops-mcp__repo_pull_request, mcp__azure-devops-mcp__repo_pull_request_write, mcp__azure-devops-mcp__core_get_identity_ids, mcp__mcp-atlassian__jira_get_issue, mcp__mcp-atlassian__jira_add_comment, mcp__mcp-atlassian__jira_edit_comment
 ---
@@ -13,8 +13,7 @@ allowed-tools: Bash(git *), Bash(az *), Bash(python3 *), Bash(uvx lizard *), Bas
    `install-azure-devops-mcp` skill (writes `.mcp.json` + `~/.env.mcp-azure-devops`), then restart your agent.
    Repository: https://github.com/microsoft/azure-devops-mcp
 2. **generate-pr-notes** skill — its note-generation contract is reused for the PR description (see Step 4).
-   Install it globally (`~/.claude/skills/generate-pr-notes/`) or import it with
-   `.agent-settings/skills/import-skills.sh <agent> generate-pr-notes`.
+   Install it with `npx skills add jamesyang124/agent-skills --skill generate-pr-notes -g`.
 3. Optional: **Azure CLI** (`az`, logged in) — used only to identify the current user so they are not added as
    their own reviewer. Falls back to `git config user.email` when `az` is unavailable.
 4. Optional: **Confluence credentials** in `~/.env.mcp-atlassian` (`CONFLUENCE_URL`, `CONFLUENCE_USERNAME`,
@@ -22,7 +21,7 @@ allowed-tools: Bash(git *), Bash(az *), Bash(python3 *), Bash(uvx lizard *), Bas
 5. Optional: the **Atlassian MCP** (`install-atlassian-mcp`, Jira tools) — used only by Step 6.7. Without it,
    Step 6.7 prints the comment for the user to paste.
 
-This skill lives at `.agent-settings/skills/tools/ado-open-pr/` and is auto-discovered by `import-skills.sh` — no manual copy or registry edit is needed.
+Install with `npx skills add jamesyang124/agent-skills --skill ado-open-pr -g`.
 
 ---
 
@@ -34,7 +33,7 @@ All optional, any order. Disambiguate each bare (unflagged) token as follows:
 |---|---|
 | matches `[A-Z]+-\d+` | Jira ticket |
 | contains `@` | reviewer email / unique name |
-| matches a team key under `teams` in the reviewer config | reviewer team |
+| matches a team key under `teams` in the PR tools config | reviewer team |
 | literally `draft` | open the PR as a draft |
 | anything else | target branch |
 
@@ -107,7 +106,7 @@ headless run, which still behaves as a preview. For this skill, `--fast` means:
    1. explicit ticket arg
    2. current branch name
    3. latest commit subject (`git log --format=%s -1`)
-6. **Load the reviewer config** now (the merged sources in Step 6) so a bare token can be recognized as a team key during argument parsing. A missing or malformed config is fine here — it just means no team keys are known yet.
+6. **Load the PR tools config** now (`.github/config/pr-tools.json`, see Step 6) so a bare token can be recognized as a team key during argument parsing. A missing or malformed config is fine here — it just means no team keys are known yet.
 7. **Capture the title candidate now** — `git log --format=%s -1` — and hold it for Step 4, together with the **pre-sync commit** `git rev-parse HEAD` (the Step 1.7 `standards` reviewer reads the spec as it was at that commit). Do this before Step 1.5 can add a `docs(spec): sync to code` commit on top of `HEAD`; otherwise that commit would become the PR title.
 
 ## Step 1.5 — Spec/doc alignment (on by default)
@@ -119,7 +118,7 @@ Keeps spec-driven docs from drifting behind the code that actually ships in this
 - No SDD layout found → nothing to check, skip silently.
 - The scan itself always runs when reached — there is **no** "do you want to scan?" prompt; consent is asked only per doc edit in step 5. A non-interactive / headless run still scans and **reports** drift but applies no edits (see step 5), so it never hangs.
 
-1. **Resolve the SDD tool and doc roots.** Read `.agent-settings/project-config.md` → `## SDD Tool` → `Tool:` if present. Otherwise detect from the repo root: `.specify/`, `.speckit`, or `spec-kit.json` → **spec-kit**; `openspec/`, `.openspec`, or `openspec.json` → **openspec**. Neither → log *"no SDD layout found — skipping spec alignment"* and continue to Step 2.
+1. **Resolve the SDD tool and doc roots.** Read `docs/agents/sdd.md` → `Tool:` if present. Otherwise detect from the repo root: `.specify/`, `.speckit`, or `spec-kit.json` → **spec-kit**; `openspec/`, `.openspec`, or `openspec.json` → **openspec**. Neither → log *"no SDD layout found — skipping spec alignment"* and continue to Step 2.
 
 2. **Locate the working docs for THIS change** (the ones allowed to drift), plus the read-only rubric:
 
@@ -261,7 +260,7 @@ is created in the web UI, not through the API, so this skill applies it itself.
       `docs` and the repo root, in that order (a template for one target branch);
    2. `<folder>/pull_request_template.md` (also `.txt`), for the same folders in the same order;
    3. no repo template → the shared template `references/pull_request_template.md` of the **generate-pr-notes**
-      skill (`.agent-settings/skills/tools/generate-pr-notes/` or `~/.claude/skills/generate-pr-notes/`).
+      skill (for example `~/.claude/skills/generate-pr-notes/`; install it with `npx skills add jamesyang124/agent-skills --skill generate-pr-notes -g`).
    State which template was used in the Step 7 report.
 
 2. **Fill it with a sub-agent.** Use the **Agent** tool (**Task** in older harnesses) with
@@ -277,8 +276,8 @@ is created in the web UI, not through the API, so this skill applies it itself.
    - **Return ONLY the filled markdown body** — no ```` ```markdown ```` fence, no commentary. Skip generate-pr-notes'
      interactive questions and its `/tmp` write, `uname` and clipboard steps.
 
-   Resolve `JIRA_BASE_URL` from `.github/config/pr-tools.json` (key `jiraBaseUrl`) → `config/reviewers.json`
-   (key `jiraBaseUrl`) → default `https://your-org.atlassian.net/browse/`.
+   Resolve `JIRA_BASE_URL` from `.github/config/pr-tools.json` (key `jiraBaseUrl`) → default
+   `https://your-org.atlassian.net/browse/`.
 
 3. If the returned body is unexpectedly fenced, strip **only** a leading line exactly equal to ```` ```markdown ````
    and a final line exactly equal to ```` ``` ````. Do not remove first/last lines unconditionally.
@@ -322,11 +321,9 @@ Capture the returned `pullRequestId`. **The PR now exists** — everything in St
 
 ## Step 6 — Add reviewers (best-effort)
 
-1. **Load reviewer config** and merge, guarding each read so a missing or malformed file degrades to "no config" (never aborts):
-   - `.github/config/pr-tools.json` (consuming repo) — primary
-   - `config/reviewers.json` (a **local, user-provided** fallback; this shared repo intentionally ships only `config/reviewers.example.json`, never a real `reviewers.json`)
+1. **Load the PR tools config**: `.github/config/pr-tools.json` in the consuming repo (keys and an example: `references/pr-tools.example.json`). Guard the read so a missing or malformed file degrades to "no config" (never aborts):
    - Team keys are the top-level keys under `teams`.
-   - If neither file is found, skip team expansion and use only explicit reviewer args; record that no config was found for the Step 7 report.
+   - If the file is not found, skip team expansion and use only explicit reviewer args; record that no config was found for the Step 7 report.
 2. **Expand** each requested team via `teams.<team-key>`. If a named team key is absent from the config, record *"team `<key>` not found — skipped"* and continue.
 3. **Merge** expanded team members with explicit reviewer args into one set; de-duplicate case-insensitively.
 4. **String pre-filter** — resolve the current user via `az account show --query user.name -o tsv` (fallback `git config user.email`) and drop any case-insensitive string match from the set. This is a cheap first pass, not the sole exclusion (see step 6).
@@ -349,7 +346,7 @@ this run stopped at the existing-PR check in Step 1; the run is non-interactive 
 
 Run `scripts/confluence_ticket_log.py` from this skill's folder. It needs the Confluence space, a phrase that the
 release-notes page titles contain, and the heading above the table with one row per service. Set them in the
-reviewer config (Step 6) and pass them as `--space`, `--title-contains` and `--heading` on every call below.
+PR tools config (the `releaseNotes` key, see `references/pr-tools.example.json`) and pass them as `--space`, `--title-contains` and `--heading` on every call below.
 Without this key, skip this step:
 
 ```json
@@ -374,13 +371,12 @@ Without this key, skip this step:
    It prints the exact storage it would insert, or that the ticket is already in that cell.
 4. **Show the dry-run output and ask before writing.** On approval, run the same command with `--apply`.
 5. Exit `2` (page, table or service row not found) or any other error: report it and continue to Step 7.
-   The PR already exists. If only the service row is missing, offer `--add-row`: it appends a row (service,
-   empty version, the tickets) after the table's last row.
+   The PR already exists.
 
 **Never edit the page another way.** Do not read the page with the Confluence MCP and write it back:
 `confluence_get_page` returns a converted view even with `convert_to_markdown=false` (it turns `<ac:image>` into
 `<img>`). Writing that view back breaks images, Jira macros and layout. The script reads and writes raw storage
-through the REST API, inserts only one `<li>` with a Jira macro per new ticket (or, with `--add-row`, one new row), and checks that nothing else changed.
+through the REST API, inserts only one `<li>` with a Jira macro per new ticket, and checks that nothing else changed.
 
 ## Step 6.7 — Comment on the Jira ticket (best-effort)
 
@@ -423,7 +419,7 @@ Then report:
 - source branch → target branch
 - draft status
 - reviewers **added** and reviewers **skipped** (with the reason for each)
-- if no reviewer config was found and a team arg was given, note it (team args produced no reviewers)
+- if no PR tools config was found and a team arg was given, note it (team args produced no reviewers)
 - the PR template used (repo template path, or the shared generate-pr-notes template)
 - the conflict warning from Step 1, if any (target moved {n} commits; conflicting files), and the rebase-first
   advice when findings sit in those files
