@@ -399,11 +399,13 @@ run is non-interactive / headless. If the Jira tools are not available, print th
    - **Every PR, page and commit is a Markdown link** — `[PR 83471](https://dev.azure.com/…/pullrequest/83471)`.
      Never paste a bare URL, a URL in backticks, or a URL inside a code block: in a Jira comment those stay text
      that the reader has to copy.
+   - Never put a link inside `**bold**` or `*italics*`: the Jira converter then keeps the raw `[text](url)` as
+     text. Keep lists one level deep (nested bullets come out as separate lists).
    - Short bullets, no tool, agent or model names, no account ids or secrets.
 3. Show the comment and ask before posting (with `--fast` it is in the final confirmation).
-4. Post it with `jira_add_comment`. Read it back with `jira_get_issue` (`include=comments`): the PR must come back as
-   a link (`[PR <id>|<url>]` or a link node), not as plain text. If it is plain text, fix it once with
-   `jira_edit_comment` and say so in the report.
+4. Post it with `jira_add_comment`. Read it back with `jira_get_issue` (`include=comments`,
+   `expand=renderedFields`): the rendered comment must show `<a href="<PR URL>"…>PR <id></a>`, not a literal
+   `[PR <id>](…)` or a bare URL. If not, fix it once with `jira_edit_comment` and say so in the report.
 
 ## Step 7 — Report
 
