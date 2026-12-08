@@ -10,6 +10,16 @@ usage:
   confluence_ticket_log.py --create-month 2026-11 --service api-service --ticket PROJ-1234 [--apply]
   confluence_ticket_log.py --self-test
 
+--add-row      when the service has no row in the table, append one (service, empty version, the
+               tickets) after the table's last row instead of exiting 2.
+--known-projects  skip tickets whose Jira project (the part before "-") has no Jira macro on the page
+               yet, so a stray "UTF-8" or "SHA-256" in a title or branch is never written.
+--group        regression | new | chore: put the tickets under the "regression features:", "new features:"
+               or "chore:" item of the cell (created when missing), so testers see which tickets need a
+               regression run and which need new test cases. Without it, tickets go to the cell's last list.
+               group_for_title() maps a conventional-commit PR title to a group (feat -> new; fix, perf,
+               refactor, revert -> regression; anything else -> chore); --group-from-title TITLE uses it.
+
 --list         the most recently modified release-notes pages (title contains --title-contains),
                and whether this month's "YYYY-MMXX " page exists yet.
 --create-month use that month's "YYYY-MMXX " page; if it does not exist, copy the previous month's
@@ -70,7 +80,49 @@ def has_ticket(cell, key):
             or f"/browse/{key}\"" in cell)
 
 
-def insert_tickets(storage, heading, service, keys, server, server_id):
+GROUP_LABELS = {"regression": "regression features:", "new": "new features:", "chore": "chore:"}
+
+
+def group_for_title(title):
+    """Map a conventional-commit PR title ("[KEY] feat(scope): ...") to a --group value."""
+    m = re.search(r"(?:^|[\]\s])([a-z]+)(?:\([^)]*\))?!?:", title or "")
+    t = m.group(1) if m else ""
+    if t == "feat":
+        return "new"
+    if t in ("fix", "perf", "refactor", "revert"):
+        return "regression"
+    return "chore"
+
+
+def _close_of(cell, open_at, tag):
+    """Index of the </tag> that closes the <tag> opening at open_at (nesting counted)."""
+    depth, i = 0, open_at
+    pat = re.compile(rf"<{tag}\b[^>]*>|</{tag}>")
+    for m in pat.finditer(cell, open_at):
+        depth += -1 if m.group(0).startswith("</") else 1
+        if depth == 0:
+            return m.start()
+    raise LookupError(f"unbalanced <{tag}> in cell")
+
+
+def group_insert_point(cell, group, items):
+    """Return (offset in cell, piece) that adds items under the group's label."""
+    label = GROUP_LABELS[group]
+    m = re.search(r"<li\b[^>]*>\s*<p\b[^>]*>\s*" + re.escape(label) + r"\s*</p>", cell)
+    if m:
+        li_close = _close_of(cell, m.start(), "li")
+        sub = re.compile(r"<ul\b[^>]*>").search(cell, m.end(), li_close)
+        if sub:  # label with its own list: append to it
+            return _close_of(cell, sub.start(), "ul"), items
+        return li_close, f"<ul>{items}</ul>"  # label without a list yet
+    new_li = f"<li><p>{label}</p><ul>{items}</ul></li>"
+    top = re.compile(r"<ul\b[^>]*>").search(cell)
+    if top:  # add the label to the cell's first top-level list
+        return _close_of(cell, top.start(), "ul"), new_li
+    return len(cell) - len("</td>"), f"<ul>{new_li}</ul>"
+
+
+def insert_tickets(storage, heading, service, keys, server, server_id, group=None):
     """Return (new_storage, added_keys, skipped_keys, inserted_piece). Only inserts; never rewrites existing markup."""
     start, end = find_cell(storage, heading, service)
     cell = storage[start:end]
@@ -80,13 +132,41 @@ def insert_tickets(storage, heading, service, keys, server, server_id):
         return storage, added, skipped, ""
     items = "".join(f"<li><p>{jira_macro(server, server_id, k)}</p></li>" for k in added)
     last_ul = cell.rfind("</ul>")
-    if last_ul != -1:  # append to the cell's last list
+    if group:
+        off, piece = group_insert_point(cell, group, items)
+        pos = start + off
+    elif last_ul != -1:  # append to the cell's last list
         pos, piece = start + last_ul, items
     else:  # cell has no list yet: add one before </td>
         pos, piece = end - len("</td>"), f"<ul>{items}</ul>"
     new = storage[:pos] + piece + storage[pos:]
     assert new[:pos] + new[pos + len(piece):] == storage  # nothing but the insertion changed
     return new, added, skipped, piece
+
+
+def add_row(storage, heading, service, keys, server, server_id, group=None):
+    """Return (new_storage, piece): a new row for `service` after the table's last row. Only inserts."""
+    h = re.search(r"<h[1-6]\b[^>]*>\s*" + re.escape(heading) + r"\s*</h[1-6]>", storage)
+    if not h:
+        raise LookupError(f'heading "{heading}" not found')
+    t = re.compile(r"<table\b.*?</table>", re.S).search(storage, h.end())
+    if not t:
+        raise LookupError(f'no table after heading "{heading}"')
+    ncols = len(re.findall(r"<th\b", t.group(0)))
+    items = "".join(f"<li><p>{jira_macro(server, server_id, k)}</p></li>" for k in keys)
+    if group:
+        items = f"<li><p>{GROUP_LABELS[group]}</p><ul>{items}</ul></li>"
+    piece = (f"<tr><td><p>{escape(service)}</p></td>" + "<td><p /></td>" * max(ncols - 2, 0)
+             + f"<td><ul>{items}</ul></td></tr>")
+    pos = t.start() + t.group(0).rindex("</tr>") + len("</tr>")
+    new = storage[:pos] + piece + storage[pos:]
+    assert new[:pos] + new[pos + len(piece):] == storage
+    return new, piece
+
+
+def known_projects(storage):
+    """Jira project keys that already have a Jira macro on the page."""
+    return set(re.findall(r'<ac:parameter ac:name="key">([A-Z][A-Z0-9]+)-\d+</ac:parameter>', storage))
 
 
 def jira_server(storage):
@@ -162,22 +242,26 @@ def month_prefix(d):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--space")
-    ap.add_argument("--title-contains")
-    ap.add_argument("--heading")
+    ap.add_argument("--space", required=True)
+    ap.add_argument("--title-contains", required=True)
+    ap.add_argument("--heading", required=True)
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--limit", type=int, default=5)
     ap.add_argument("--page-id")
     ap.add_argument("--create-month", help="YYYY-MM")
     ap.add_argument("--service")
     ap.add_argument("--ticket", action="append", default=[])
+    ap.add_argument("--add-row", action="store_true", help="append a row when the service has none")
+    ap.add_argument("--known-projects", action="store_true", help="skip tickets of projects not on the page yet")
+    ap.add_argument("--group", choices=sorted(GROUP_LABELS), help="regression, new or chore group in the cell")
+    ap.add_argument("--group-from-title", metavar="TITLE", help="pick --group from a conventional-commit PR title")
     ap.add_argument("--apply", action="store_true", help="write the change (default: dry run)")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
+    if a.group_from_title and not a.group:
+        a.group = group_for_title(a.group_from_title)
     if a.self_test:
         return self_test()
-    if not (a.space and a.title_contains and a.heading):
-        ap.error("--space, --title-contains and --heading are required")
 
     c = Confluence()
     if a.list:
@@ -222,15 +306,27 @@ def main():
                 page = c.get(created["id"])
 
     orig = page["body"]["storage"]["value"]
+    if a.known_projects:
+        known = known_projects(orig)
+        unknown = [t for t in a.ticket if t.split("-")[0] not in known]
+        if unknown:
+            print(f"skipped, project not on the page yet: {', '.join(unknown)}")
+        a.ticket = [t for t in a.ticket if t not in unknown]
+        if not a.ticket:
+            return 0
     server, server_id = jira_server(orig)
     if not server_id:
         print("no existing Jira macro on the page to copy server/serverId from")
         return 1
     try:
-        new, added, skipped, piece = insert_tickets(orig, a.heading, a.service, a.ticket, server, server_id)
+        new, added, skipped, piece = insert_tickets(orig, a.heading, a.service, a.ticket, server, server_id, a.group)
     except LookupError as e:
-        print(e)
-        return 2
+        if not (a.add_row and str(e).startswith(f'service "{a.service}" not in table')):
+            print(e)
+            return 2
+        new, piece = add_row(orig, a.heading, a.service, a.ticket, server, server_id, a.group)
+        added, skipped = list(a.ticket), []
+        print(f"service {a.service}: no row; adding one")
     print(f'page {page["id"]} v{page["version"]["number"]} "{page["title"]}"')
     print(f"service {a.service}: add {added or '-'}; already present {skipped or '-'}")
     if not added:
@@ -274,6 +370,33 @@ def self_test():
         raise AssertionError("missing row not reported")
     except LookupError as e:
         assert "api-service" in str(e)
+    assert known_projects(page) == {"PROJ"}
+    new3, _ = add_row(page, "Services", "svc-x", ["PROJ-4"], "S", "ID")
+    assert new3.count("<tr") == page.count("<tr") + 1 and new3.index("svc-x") > new3.index("web-app")
+    assert new3.index("svc-x") < new3.index("</table>") and new3.count("<td><p /></td>") == 1
+    assert insert_tickets(new3, "Services", "svc-x", ["PROJ-4"], "S", "ID")[1] == []
+    # groups: existing label with a list, label without a list, missing label, empty cell, new row
+    grouped = ('<ul><li><p>regression features:</p><ul><li><p>' + jira_macro("S", "ID", "PROJ-1")
+               + '</p></li></ul></li><li><p>chore:</p></li></ul>')
+    gpage = page.replace(row("api-service", '<ul><li><p>x</p></li></ul><ul><li><p>' + jira_macro("S", "ID", "PROJ-1") + '</p></li></ul>'),
+                         row("api-service", grouped))
+    assert gpage != page
+    g1, a1, _, _ = insert_tickets(gpage, "Services", "api-service", ["PROJ-5"], "S", "ID", "regression")
+    assert a1 == ["PROJ-5"] and g1.index("PROJ-5") < g1.index("chore:")
+    assert g1.count("regression features:") == 1 and g1.count("<ul>") == gpage.count("<ul>")
+    g2, _, _, _ = insert_tickets(gpage, "Services", "api-service", ["PROJ-6"], "S", "ID", "chore")
+    assert "<p>chore:</p><ul><li><p>" in g2 and g2.index("PROJ-6") > g2.index("chore:")
+    g3, _, _, _ = insert_tickets(gpage, "Services", "api-service", ["PROJ-7"], "S", "ID", "new")
+    assert g3.count("new features:") == 1 and g3.index("new features:") > g3.index("chore:")
+    assert g3.index("PROJ-7") < g3.index("</td></tr>", g3.index("api-service"))
+    g4, _, _, _ = insert_tickets(gpage, "Services", "web-app", ["PROJ-8"], "S", "ID", "new")
+    assert '<ul><li><p>new features:</p><ul><li><p>' in g4
+    g5, _ = add_row(gpage, "Services", "svc-y", ["PROJ-9"], "S", "ID", "regression")
+    assert "<td><ul><li><p>regression features:</p><ul><li><p>" in g5
+    for t, want in [("[PROJ-1] feat(x): ✨ a", "new"), ("[PROJ-1] fix(x): 🐛 a", "regression"),
+                    ("[PROJ-1][PROJ-2] perf: a", "regression"), ("[PROJ-1] docs(x): a", "chore"),
+                    ("[PROJ-1] Fix drain", "chore"), ("refactor(api)!: a", "regression")]:
+        assert group_for_title(t) == want, (t, group_for_title(t))
     print("self-test ok")
     return 0
 

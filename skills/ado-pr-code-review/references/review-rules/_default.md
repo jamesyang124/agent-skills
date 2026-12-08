@@ -19,6 +19,9 @@ have the same section, the repository file wins for that section. Read by `ado-p
   breaking or breaking, and a breaking change has a migration or versioning plan.
 - Secrets, tokens and credentials are not added to code, config, docs or PR text.
 - The PR description matches the net diff.
+- A public route whose auth trusts an identity header set by a gateway or proxy (an account id, user id or client
+  id header) reaches the service only through that gateway. The PR names the gateway and routing changes, or the
+  routing strips the header. Otherwise any caller can send the header and act as another account: 🔴 Critical.
 
 ## Skip
 
