@@ -38,6 +38,7 @@ reliably. Removed on that basis: `graphify`/`btw`, the playground skills, `symli
 
 ### Added
 - **ado-open-pr**: Step 6.7 comments on the Jira ticket after the PR is open, with the PR as a clickable Markdown link (never a bare URL), and reads the comment back; `--no-jira-comment` skips it.
+- **ado-open-pr**: Step 6.3 companion changes. When the pre-PR review finds that the change needs a matching change in another repository (listed under **Companion changes** in the repo's review rules), it offers a Jira ticket and a PR there from a local checkout, always tells the user what must go out together and in which order, and Step 6.5 writes the drafted Configuration Notes to the release page. `--no-companion` skips it.
 - **ado-open-pr**: `confluence_ticket_log.py --group regression|new|chore` (and `--group-from-title`) files a ticket under its group in the release-notes cell, plus `--add-row` and `--known-projects`.
 - **ado-pr-code-review**: `_default.md` flags a public route whose auth trusts a gateway-set identity header but can be reached without that gateway.
 - `scripts/validate-skills.sh` and `.github/workflows/validate-skills.yml`: CI checks frontmatter keys, name = folder, the install line, "Use when" descriptions (max 1024 chars), relative links in skills, README and docs, and that the `skills` CLI finds every skill; warns on SKILL.md over 500 lines

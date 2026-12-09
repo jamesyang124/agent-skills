@@ -1,8 +1,8 @@
 ---
 name: ado-open-pr
-description: "Create an Azure DevOps pull request for the current branch using the Azure DevOps MCP. Pushes the branch, generates the description via the generate-pr-notes contract, opens the PR against a target branch (default: the repo's PR target from the shared branch map, else the repo's ADO default branch), adds reviewers, and comments on the Jira ticket with the PR as a link (opt out with --no-jira-comment). By default (opt out with --no-sync-spec) scans the committed diff against spec-kit/openspec docs and syncs drifted docs to match the code before opening the PR. Also by default (opt out with --no-review) runs a pre-PR review with lint and function-complexity measurements plus parallel clean-context reviewers (code, security, standards and spec, test coverage, minimal change and duplication), fixes accepted findings with the user, and rates how much human review the PR needs. Use when asked to open a PR, create an Azure DevOps PR, raise a pull request, or ship the current branch for review."
-argument-hint: "[target-branch] [draft] [team] [reviewer-email...] [TICKET-123] [--title <text>] [--ado-project <name>] [--ado-repo <name>] [--no-sync-spec] [--no-review] [--review=<keys>] [--deep] [--no-release-notes] [--no-jira-comment] [--choice=<preview|fix|auto-fix|open>] [--fast] [--yes]"
-allowed-tools: Bash(git *), Bash(az *), Bash(python3 *), Bash(uvx lizard *), Bash(lizard *), Bash(brew install uv), Bash(pipx install lizard), Bash(golangci-lint *), Bash(pnpm exec eslint *), Bash(npx eslint *), Bash(mix format *), Read, Edit, Agent, mcp__azure-devops-mcp__repo_repository, mcp__azure-devops-mcp__repo_pull_request, mcp__azure-devops-mcp__repo_pull_request_write, mcp__azure-devops-mcp__core_get_identity_ids, mcp__mcp-atlassian__jira_get_issue, mcp__mcp-atlassian__jira_add_comment, mcp__mcp-atlassian__jira_edit_comment
+description: "Create an Azure DevOps pull request for the current branch using the Azure DevOps MCP. Pushes the branch, generates the description via the generate-pr-notes contract, opens the PR against a target branch (default: the repo's PR target from the shared branch map, else the repo's ADO default branch), adds reviewers, and comments on the Jira ticket with the PR as a link (opt out with --no-jira-comment). When the review finds that the change needs a matching change in another repository (a gateway or routing config named in the repo's review rules), offers to open a Jira ticket and a PR there, and always tells the user what must go out with this PR and what to add to the release notes (opt out with --no-companion). By default (opt out with --no-sync-spec) scans the committed diff against spec-kit/openspec docs and syncs drifted docs to match the code before opening the PR. Also by default (opt out with --no-review) runs a pre-PR review with lint and function-complexity measurements plus parallel clean-context reviewers (code, security, standards and spec, test coverage, minimal change and duplication), fixes accepted findings with the user, and rates how much human review the PR needs. Use when asked to open a PR, create an Azure DevOps PR, raise a pull request, or ship the current branch for review."
+argument-hint: "[target-branch] [draft] [team] [reviewer-email...] [TICKET-123] [--title <text>] [--ado-project <name>] [--ado-repo <name>] [--no-sync-spec] [--no-review] [--review=<keys>] [--deep] [--no-release-notes] [--no-jira-comment] [--no-companion] [--choice=<preview|fix|auto-fix|open>] [--fast] [--yes]"
+allowed-tools: Bash(git *), Bash(az *), Bash(python3 *), Bash(uvx lizard *), Bash(lizard *), Bash(brew install uv), Bash(pipx install lizard), Bash(golangci-lint *), Bash(ruby -ryaml *), Bash(pnpm exec eslint *), Bash(npx eslint *), Bash(mix format *), Read, Edit, Agent, mcp__azure-devops-mcp__repo_repository, mcp__azure-devops-mcp__repo_pull_request, mcp__azure-devops-mcp__repo_pull_request_write, mcp__azure-devops-mcp__core_get_identity_ids, mcp__mcp-atlassian__jira_get_issue, mcp__mcp-atlassian__jira_add_comment, mcp__mcp-atlassian__jira_edit_comment, mcp__mcp-atlassian__jira_create_issue, mcp__mcp-atlassian__jira_create_issue_link, mcp__mcp-atlassian__confluence_get_page, mcp__mcp-atlassian__confluence_update_page_section, mcp__mcp-atlassian__confluence_get_page_diff
 ---
 
 # Create Azure DevOps Pull Request
@@ -18,8 +18,9 @@ allowed-tools: Bash(git *), Bash(az *), Bash(python3 *), Bash(uvx lizard *), Bas
    their own reviewer. Falls back to `git config user.email` when `az` is unavailable.
 4. Optional: **Confluence credentials** in `~/.env.mcp-atlassian` (`CONFLUENCE_URL`, `CONFLUENCE_USERNAME`,
    `CONFLUENCE_API_TOKEN`, written by `install-atlassian-mcp`) and `python3` — used only by Step 6.5.
-5. Optional: the **Atlassian MCP** (`install-atlassian-mcp`, Jira tools) — used only by Step 6.7. Without it,
-   Step 6.7 prints the comment for the user to paste.
+5. Optional: the **Atlassian MCP** (`install-atlassian-mcp`, Jira tools) — used only by Step 6.3 and Step 6.7.
+   Without it, Step 6.7 prints the comment for the user to paste, and Step 6.3 prints the ticket for the user to
+   create.
 
 Install with `npx skills add jamesyang124/agent-skills --skill ado-open-pr -g`.
 
@@ -37,7 +38,7 @@ All optional, any order. Disambiguate each bare (unflagged) token as follows:
 | literally `draft` | open the PR as a draft |
 | anything else | target branch |
 
-Flags: `--title <text>` (explicit PR title), `--ado-project <name>`, `--ado-repo <name>`, `--no-sync-spec` (skip the Step 1.5 spec-alignment scan, which otherwise runs by default), `--no-review` (skip the Step 1.7 pre-PR review), `--review=<keys>` (run only these Step 1.7 reviewers, comma-separated from `code,security,standards,tests,minimal`; `refactor` is an old name for `minimal`), `--deep` (deep review: run all Step 1.7 reviewers twice and the layer-6 tie-break), `--no-release-notes` (skip the Step 6.5 release-notes page update), `--no-jira-comment` (skip the Step 6.7 Jira comment), `--choice=<preview|fix|auto-fix|open>` (answer the
+Flags: `--title <text>` (explicit PR title), `--ado-project <name>`, `--ado-repo <name>`, `--no-sync-spec` (skip the Step 1.5 spec-alignment scan, which otherwise runs by default), `--no-review` (skip the Step 1.7 pre-PR review), `--review=<keys>` (run only these Step 1.7 reviewers, comma-separated from `code,security,standards,tests,minimal`; `refactor` is an old name for `minimal`), `--deep` (deep review: run all Step 1.7 reviewers twice and the layer-6 tie-break), `--no-release-notes` (skip the Step 6.5 release-notes page update), `--no-jira-comment` (skip the Step 6.7 Jira comment), `--no-companion` (skip the Step 6.3 companion changes), `--choice=<preview|fix|auto-fix|open>` (answer the
 Step 1.7 question in advance), `--fast` (fast path, below), `--yes` (with `--fast`: skip the final confirmation).
 Default target branch: see Step 1 item 4.
 
@@ -55,6 +56,7 @@ headless run, which still behaves as a preview. For this skill, `--fast` means:
 | Step 1.7 tests | the review profile's test command runs (it is local) |
 | Push, PR create (draft only with `draft`), reviewers | in the final confirmation |
 | Step 6.5 release-notes page | skipped unless `--release-page=<id>` names the page; then the write is in the final confirmation |
+| Step 6.3 companion changes | the ticket, the change and its PR are in the final confirmation; the notice is always shown |
 | Step 6.7 Jira comment | in the final confirmation, with the comment text |
 
 ---
@@ -335,6 +337,45 @@ Capture the returned `pullRequestId`. **The PR now exists** — everything in St
    `{ action: "update_reviewers", repositoryId, project, pullRequestId, reviewerIds: [<id>...], reviewerAction: "add" }`.
    If that batched call fails, retry once per-id and record which ids succeeded/failed. If it still fails, report *"PR created; adding reviewers failed: <error> — add them manually"* — never abort.
 
+## Step 6.3 — Companion changes in other repositories (best-effort)
+
+Some changes need a matching change in another repository, such as a gateway location or a route in a
+deployment-config repository. The repository's rules file
+(`../ado-pr-code-review/references/review-rules/<repo>.md`) lists them under **Companion changes**: the
+repository, its usual local folders, the file and the change, the check, the title format, the ticket project, and
+what the repository does not cover.
+
+**Run** when a kept Step 1.7 finding says such a change is missing. **Skip** when: `--no-companion`; Step 1.7 was
+skipped; the rules file has no **Companion changes** section. In a non-interactive / headless run, only show the
+notice (item 5).
+
+1. **Find a checkout** of the companion repository: the usual folders from the rules file, else ask the user for a
+   path. Confirm that `git remote get-url origin` names that repository. Check what the rule **Needs** (tools,
+   logins) as well. With no checkout, or when a need is missing, say which and go to item 5.
+2. **Ask:** *"`<finding title>` needs a change in `<repo>`: `<file>` (`<paths and methods>`). Open a Jira ticket and
+   a PR there for it? (yes / no)"*. On `no`, go to item 5.
+3. **Ticket.** Draft a Task in the project the rules name: the summary says what changes and for which ticket; the
+   description lists the change, this PR (as a link) and the deploy order. Show it and ask, then create it with
+   `jira_create_issue` and link it to this PR's ticket (relates-to) with `jira_create_issue_link`.
+4. **Change and PR**, in the companion checkout:
+   - `git fetch origin`, then a new worktree from `origin/<target>` on branch `<type>/<NEW-TICKET>-<slug>`. Never
+     edit its main checkout.
+   - Make the change the rules describe, copying the nearest existing entry, and run the rule's check. Show the
+     diff and ask before committing.
+   - Commit with the rule's title format, push with `git push origin HEAD:<branch>`, and open the PR against the
+     rule's target (Step 5 tools; reviewers as in Step 6 when that repository has a reviewer team). The description
+     names this PR, the ticket and the deploy order.
+   - Comment on the new ticket with its PR, in the Step 6.7 format.
+   - When the push or the create is refused (no permission), stop there: keep the commit, report the error, and tell
+     the user to hand the ticket and the branch to that repository's owners.
+5. **Notice, always shown** (also after `no`, a skip or an error), and repeated in the Step 7 report:
+   - this PR needs `<companion PR and ticket>` (or the missing change, when none was opened); they go out together,
+     in the deploy order the rules give;
+   - environments the companion repository does not cover are applied from the release notes: draft the text for
+     the release page's Configuration Notes (for example under **INFRA**) as the rules describe. Step 6.5 writes it
+     to the page with the ticket;
+   - Step 6.5 offers the companion ticket for the same page, on the row the rules name.
+
 ## Step 6.5 — Add the ticket to the release-notes page (best-effort)
 
 Adds the Jira ticket to this repo's row in a Confluence release-notes page (for example
@@ -370,7 +411,21 @@ Without this key, skip this step:
 
    It prints the exact storage it would insert, or that the ticket is already in that cell.
 4. **Show the dry-run output and ask before writing.** On approval, run the same command with `--apply`.
-5. Exit `2` (page, table or service row not found) or any other error: report it and continue to Step 7.
+   When Step 6.3 opened a companion ticket whose rule names a release-notes row, repeat the dry run and the
+   question for that ticket with `--service <that row>`.
+5. **Configuration Notes** (only when Step 6.3 drafted text for them), on the same page:
+   - Read the page with `confluence_get_page` (`convert_to_markdown=false`) and keep its version number. If the
+     storage has `<img`, the images were converted: stop and give the user the text to paste.
+   - Write each item as operators scan it: the first line is the Jira macro(s), what it is and where it applies
+     (for example `PROJ-123 Gateway route matches (stage, prod; dev in PR 456)`); paths, methods and YAML go in a
+     code block; one fact per bullet. Copy an existing Jira macro on the page and change only its key.
+   - Show the section before and after, and ask. Then write only that section with
+     `confluence_update_page_section` (`content_format=storage`), resending its whole body; create the heading
+     (for example **INFRA**) at the end of the Configuration Notes when it is missing. Check that `<ul>`, `<li>`
+     and `<table>` tags still balance.
+   - Read the version again just before writing; if someone saved since, read again and redo the edit. Afterwards
+     compare the two versions with `confluence_get_page_diff`: every changed line must be yours.
+6. Exit `2` (page, table or service row not found) or any other error: report it and continue to Step 7.
    The PR already exists.
 
 **Never edit the page another way.** Do not read the page with the Confluence MCP and write it back:
@@ -393,7 +448,8 @@ run is non-interactive / headless. If the Jira tools are not available, print th
    PR for this ticket: [PR <id>](<PR URL>) — <PR title without the ticket prefix> (`<source>` → `<target>`)
 
    - <what the change does, one line from the PR summary>
-   - <deploy or config step, or "No deploy step">
+   - <deploy or config step, or "No deploy step">; with a Step 6.3 companion change, name its PR and ticket
+     (as links) and the deploy order
    ```
 
    - **Every PR, page and commit is a Markdown link** — `[PR 83471](https://dev.azure.com/…/pullrequest/83471)`.
@@ -428,6 +484,8 @@ Then report:
 - pre-PR review: the choice made in Step 1.7 (preview only stops here and reports the path of the saved findings), the reviewers that ran (and any that did not finish), findings fixed and unresolved, and the
   **review confidence** level with its reasons and what a human reviewer should check (or *"skipped"* with the reason)
 - release-notes page: the page and version written (and the group used), "already present", skipped (with the reason), or the error.
+- companion changes (Step 6.3): each ticket and PR opened, or the change still missing; the deploy order; and the
+  Configuration Notes text, as written by Step 6.5 or still to add by hand.
 - Jira comment: the ticket(s) commented on, "already linked", skipped (with the reason), or the error.
   If a new month's page was created, say that its title still has last month's sprint number and must be updated by hand.
 
