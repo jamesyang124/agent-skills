@@ -19,9 +19,10 @@ What changed and why, in 2–4 sentences.
 
 ## Deploy notes
 - [ ] No config, migration or deploy-order change
-- [ ] Env vars / config (name, value per environment):
+- [ ] Env vars / config, gateway / proxy / infra config (name, default; mark each `[track]`, `[track, prod differs]`, `[default]` or `[unconfirmed]`):
 - [ ] DB / schema migration (script, when to run it):
 - [ ] Deploy order, or a dependency on another PR:
+- [ ] Manual step outside this PR (what, where, when; `[track]`):
 
 ## Spec impact
 - [ ] Updated the owning `spec.md` / `contracts/api.md` / `api-spec.md` for any endpoint, field, status code, env var or schema change

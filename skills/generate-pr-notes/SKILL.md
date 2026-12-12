@@ -52,6 +52,9 @@ Use the Task tool with subagent_type="general-purpose" to spawn an agent that wi
 1. **Output verbatim** — display the agent's full response exactly as returned in the terminal. Do NOT summarize or modify it.
 
 2. **Extract content** — strip the outer ` ```markdown ` opening fence and the closing ` ``` ` fence from the agent output to get the raw markdown text only.
+   If its Deploy notes has `[unconfirmed]` items, show them in one list and ask the user to mark each `[default]`,
+   `[track]` or `[track, prod differs]` (rules in step 4 below) and to add any manual step outside the PR; replace
+   the marks in the text. With no such item, ask nothing.
 
 3. **Determine output path** — before writing, run these two commands via Bash:
    - Repo name: `basename $(git rev-parse --show-toplevel)`
@@ -139,8 +142,22 @@ You are a specialized agent for generating pull request notes. Follow these step
 
    **## Deploy notes / ## Spec impact / ## Tests**
    - Tick each item only when the diff shows it is true, and add sub-bullets with the evidence: env var names and
-     values per environment, migration scripts, deploy order, spec files changed, test files and the cases they cover.
+     defaults, migration scripts, deploy order, spec files changed, test files and the cases they cover.
    - When a "No …" item applies, tick it and give the reason.
+
+   **Deploy notes items and their marks** (the one place for these rules; `ado-open-pr` and `release-candidate`
+   use them):
+   - Extract every derivable item from the diff yourself; never ask a questionnaire: each migration script, each
+     env / config key added, renamed or removed (name and default from the diff), and each gateway, proxy, routing
+     or infra config change. One sub-bullet per item.
+   - End each item with one mark, set by the PR author:
+     - `[default]`: the default in the diff is right for every environment;
+     - `[track]`: some environment needs its own value or a step at deploy time;
+     - `[track, prod differs]`: as `[track]`, and the production value differs from the other environments.
+   - Generated notes mark every item `[unconfirmed]`; the author replaces it. A manual step outside the PR (a
+     console change, a secret to create, another team's deploy) is always `[track]`.
+   - Only `[track]` items go to the release-notes page, where the lead tracks them. Never write a secret or a
+     production value: the release owner asks for those at release time.
 
 5. **Format the output - CRITICAL FORMATTING REQUIREMENTS:**
 

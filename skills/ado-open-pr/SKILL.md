@@ -1,7 +1,7 @@
 ---
 name: ado-open-pr
-description: "Create an Azure DevOps pull request for the current branch using the Azure DevOps MCP. Pushes the branch, generates the description via the generate-pr-notes contract, opens the PR against a target branch (default: the repo's PR target from the shared branch map, else the repo's ADO default branch), adds reviewers, and comments on the Jira ticket with the PR as a link (opt out with --no-jira-comment). When the review finds that the change needs a matching change in another repository (a gateway or routing config named in the repo's review rules), offers to open a Jira ticket and a PR there, and always tells the user what must go out with this PR and what to add to the release notes (opt out with --no-companion). By default (opt out with --no-sync-spec) scans the committed diff against spec-kit/openspec docs and syncs drifted docs to match the code before opening the PR. Also by default (opt out with --no-review) runs a pre-PR review with lint and function-complexity measurements plus parallel clean-context reviewers (code, security, standards and spec, test coverage, minimal change and duplication), fixes accepted findings with the user, and rates how much human review the PR needs. Use when asked to open a PR, create an Azure DevOps PR, raise a pull request, or ship the current branch for review."
-argument-hint: "[target-branch] [draft] [team] [reviewer-email...] [TICKET-123] [--title <text>] [--ado-project <name>] [--ado-repo <name>] [--no-sync-spec] [--no-review] [--review=<keys>] [--deep] [--no-release-notes] [--no-jira-comment] [--no-companion] [--choice=<preview|fix|auto-fix|open>] [--fast] [--yes]"
+description: "Create an Azure DevOps pull request for the current branch using the Azure DevOps MCP. Pushes the branch, fills the description from the generate-pr-notes template (deploy-note items marked by the author), opens the PR against the repo's PR target branch, adds reviewers, and comments on the Jira ticket with a PR link (opt out with --no-jira-comment). When the review finds a matching change missing in another repository (a gateway or routing config named in the repo's review rules), offers to open a ticket and a PR there (opt out with --no-companion). By default syncs drifted spec-kit/openspec docs to the code (opt out with --no-sync-spec) and runs a pre-PR review with lint, complexity and parallel clean-context reviewers, fixes accepted findings with the user, and rates how much human review the PR needs (opt out with --no-review). Use when asked to open a PR, create an Azure DevOps PR, raise a pull request, or ship the current branch for review."
+argument-hint: "[target-branch] [draft] [team] [reviewer-email...] [TICKET-123] [--title <text>] [--ado-project <name>] [--ado-repo <name>] [--no-sync-spec] [--no-review] [--review=<keys>] [--deep] [--no-release-notes] [--release-page=<id>] [--no-jira-comment] [--no-companion] [--choice=<preview|fix|auto-fix|open>] [--fast] [--yes]"
 allowed-tools: Bash(git *), Bash(az *), Bash(python3 *), Bash(uvx lizard *), Bash(lizard *), Bash(brew install uv), Bash(pipx install lizard), Bash(golangci-lint *), Bash(ruby -ryaml *), Bash(pnpm exec eslint *), Bash(npx eslint *), Bash(mix format *), Read, Edit, Agent, mcp__azure-devops-mcp__repo_repository, mcp__azure-devops-mcp__repo_pull_request, mcp__azure-devops-mcp__repo_pull_request_write, mcp__azure-devops-mcp__core_get_identity_ids, mcp__mcp-atlassian__jira_get_issue, mcp__mcp-atlassian__jira_add_comment, mcp__mcp-atlassian__jira_edit_comment, mcp__mcp-atlassian__jira_create_issue, mcp__mcp-atlassian__jira_create_issue_link, mcp__mcp-atlassian__confluence_get_page, mcp__mcp-atlassian__confluence_update_page_section, mcp__mcp-atlassian__confluence_get_page_diff
 ---
 
@@ -38,7 +38,7 @@ All optional, any order. Disambiguate each bare (unflagged) token as follows:
 | literally `draft` | open the PR as a draft |
 | anything else | target branch |
 
-Flags: `--title <text>` (explicit PR title), `--ado-project <name>`, `--ado-repo <name>`, `--no-sync-spec` (skip the Step 1.5 spec-alignment scan, which otherwise runs by default), `--no-review` (skip the Step 1.7 pre-PR review), `--review=<keys>` (run only these Step 1.7 reviewers, comma-separated from `code,security,standards,tests,minimal`; `refactor` is an old name for `minimal`), `--deep` (deep review: run all Step 1.7 reviewers twice and the layer-6 tie-break), `--no-release-notes` (skip the Step 6.5 release-notes page update), `--no-jira-comment` (skip the Step 6.7 Jira comment), `--no-companion` (skip the Step 6.3 companion changes), `--choice=<preview|fix|auto-fix|open>` (answer the
+Flags: `--title <text>` (explicit PR title), `--ado-project <name>`, `--ado-repo <name>`, `--no-sync-spec` (skip the Step 1.5 spec-alignment scan, which otherwise runs by default), `--no-review` (skip the Step 1.7 pre-PR review), `--review=<keys>` (run only these Step 1.7 reviewers, comma-separated from `code,security,standards,tests,minimal`; `refactor` is an old name for `minimal`), `--deep` (deep review: run all Step 1.7 reviewers twice and the layer-6 tie-break), `--no-release-notes` (skip the Step 6.5 release-notes page update), `--release-page=<id>` (Step 6.5 writes to this page instead of this month's page, even with no tracked item), `--no-jira-comment` (skip the Step 6.7 Jira comment), `--no-companion` (skip the Step 6.3 companion changes), `--choice=<preview|fix|auto-fix|open>` (answer the
 Step 1.7 question in advance), `--fast` (fast path, below), `--yes` (with `--fast`: skip the final confirmation).
 Default target branch: see Step 1 item 4.
 
@@ -55,7 +55,8 @@ headless run, which still behaves as a preview. For this skill, `--fast` means:
 | Step 1.7 choice | **auto-fix** (trivial fixes applied and committed); larger and critical findings stay unresolved and go into the PR's Pre-PR Review section. With a critical finding, the final confirmation says so first |
 | Step 1.7 tests | the review profile's test command runs (it is local) |
 | Push, PR create (draft only with `draft`), reviewers | in the final confirmation |
-| Step 6.5 release-notes page | skipped unless `--release-page=<id>` names the page; then the write is in the final confirmation |
+| Step 4 deploy-notes marks | the `[unconfirmed]` items are in the final confirmation; unanswered ones stay `[unconfirmed]` |
+| Step 6.5 release-notes page | runs only as Step 6.5 says; the write is in the final confirmation |
 | Step 6.3 companion changes | the ticket, the change and its PR are in the final confirmation; the notice is always shown |
 | Step 6.7 Jira comment | in the final confirmation, with the comment text |
 
@@ -295,6 +296,12 @@ is created in the web UI, not through the API, so this skill applies it itself.
    - 🟡 api/rooms.go:140 — no test for an empty filter (tests)
    ```
 
+5. **Confirm the deploy notes.** The sub-agent extracts the derivable items into Deploy notes and marks each
+   `[unconfirmed]` (rules and marks: generate-pr-notes step 4). When there is such an item, show the items in one
+   list and ask once: mark each `[default]`, `[track]` or `[track, prod differs]`, and add any manual step outside
+   this PR. Replace the marks in the body. With no item, ask nothing. Never ask which release the PR ships in. In a
+   non-interactive / headless run the items stay `[unconfirmed]`; the release owner checks them at lock-down.
+
 **Hard limit — 4000 characters.** `repo_pull_request_write` (`action: "create"`) rejects a `description` longer
 than 4000 chars. Before Step 5:
 - Shorten prose and sub-bullets first (Summary sentences, then Changes sub-bullets, then evidence sub-bullets).
@@ -376,14 +383,19 @@ notice (item 5).
      to the page with the ticket;
    - Step 6.5 offers the companion ticket for the same page, on the row the rules name.
 
-## Step 6.5 — Add the ticket to the release-notes page (best-effort)
+## Step 6.5 — Tracked items on the release-notes page (best-effort)
 
-Adds the Jira ticket to this repo's row in a Confluence release-notes page (for example
-`2026-10XX Release Notes` or `2026-1019 Release Notes`). The user picks the page
-at runtime, because a PR can belong to the monthly page or to a specific release.
+The monthly `YYYY-MMXX … Release Notes` page (for example `2026-10XX Release Notes`) is where leads preview and
+track what a release needs. The PR author does not pick a release and does not fill the page: this step writes only
+the items marked `[track]` or `[track, prod differs]` in Step 4 item 5, with the ticket, so the lead reads a short
+list instead of every variable.
 
-**Skip** this step when any of these is true: `--no-release-notes` was passed; `--fast` without `--release-page=<id>`; no Jira ticket was resolved in Step 1;
-this run stopped at the existing-PR check in Step 1; the run is non-interactive / headless (nobody can pick a page).
+**Run** only when Step 4 has a `[track]` item, Step 6.3 drafted Configuration Notes text, or `--release-page=<id>`
+was passed. Otherwise skip without a question (only `[default]` items, or none). **Skip** also when:
+`--no-release-notes`; no Jira ticket was resolved in Step 1; this run stopped at the existing-PR check in Step 1; the
+run is non-interactive / headless.
+
+The page is `--release-page=<id>`, else this month's `YYYY-MMXX ` page. Do not ask which release.
 
 Run `scripts/confluence_ticket_log.py` from this skill's folder. It needs the Confluence space, a phrase that the
 release-notes page titles contain, and the heading above the table with one row per service. Set them in the
@@ -394,15 +406,11 @@ Without this key, skip this step:
 "releaseNotes": { "space": "ENG", "titleContains": "Release Notes", "heading": "Services" }
 ```
 
-1. **List pages:** `python3 -I scripts/confluence_ticket_log.py --list`. It prints the 5 most recently changed
-   release-notes pages (id, last change date, title) and whether this month's `YYYY-MMXX ` page exists.
-2. **Ask which page this PR belongs to.** Options: each listed page; *"Create this month's page"* only when the
-   list says it does not exist yet; *"Skip"*.
-3. **Dry run** on the chosen page, with `<repo>` = the repo name from Step 3:
-   - listed page: `python3 -I scripts/confluence_ticket_log.py --page-id <id> --service <repo> --ticket <TICKET-ID>`
-   - new month: `python3 -I scripts/confluence_ticket_log.py --create-month <YYYY-MM> --service <repo> --ticket <TICKET-ID>`.
-     It copies last month's `YYYY-MMXX ` page (same parent, content and attachments kept, only `MMXX` changed in
-     the title; the sprint number is not changed).
+1. **Dry run** with `<repo>` = the repo name from Step 3:
+   - `--release-page`: `python3 -I scripts/confluence_ticket_log.py --page-id <id> --service <repo> --ticket <TICKET-ID>`
+   - otherwise: `python3 -I scripts/confluence_ticket_log.py --create-month <this YYYY-MM> --service <repo> --ticket <TICKET-ID>`.
+     It uses this month's page, or copies last month's `YYYY-MMXX ` page when there is none yet (same parent,
+     content and attachments kept, only `MMXX` changed in the title; the sprint number is not changed).
 
    Add `--group-from-title "<PR title>"`. It puts the ticket under the cell's `regression features:`,
    `new features:` or `chore:` item (created when missing) by the title's type: `feat` → new; `fix`, `perf`,
@@ -410,10 +418,12 @@ Without this key, skip this step:
    regression run and new test cases, so show the group and let the user change it with `--group <regression|new|chore>`.
 
    It prints the exact storage it would insert, or that the ticket is already in that cell.
-4. **Show the dry-run output and ask before writing.** On approval, run the same command with `--apply`.
+2. **Show the dry-run output and ask before writing.** On approval, run the same command with `--apply`.
    When Step 6.3 opened a companion ticket whose rule names a release-notes row, repeat the dry run and the
    question for that ticket with `--service <that row>`.
-5. **Configuration Notes** (only when Step 6.3 drafted text for them), on the same page:
+3. **Configuration Notes**, on the same page: one line per `[track]` item, and the Step 6.3 text.
+   - Write the name and what needs doing, never a secret or a production value; for `[track, prod differs]` add
+     `prod: value from the release owner`.
    - Read the page with `confluence_get_page` (`convert_to_markdown=false`) and keep its version number. If the
      storage has `<img`, the images were converted: stop and give the user the text to paste.
    - Write each item as operators scan it: the first line is the Jira macro(s), what it is and where it applies
@@ -425,7 +435,7 @@ Without this key, skip this step:
      and `<table>` tags still balance.
    - Read the version again just before writing; if someone saved since, read again and redo the edit. Afterwards
      compare the two versions with `confluence_get_page_diff`: every changed line must be yours.
-6. Exit `2` (page, table or service row not found) or any other error: report it and continue to Step 7.
+4. Exit `2` (page, table or service row not found) or any other error: report it and continue to Step 7.
    The PR already exists.
 
 **Never edit the page another way.** Do not read the page with the Confluence MCP and write it back:
@@ -483,7 +493,9 @@ Then report:
   advice when findings sit in those files
 - pre-PR review: the choice made in Step 1.7 (preview only stops here and reports the path of the saved findings), the reviewers that ran (and any that did not finish), findings fixed and unresolved, and the
   **review confidence** level with its reasons and what a human reviewer should check (or *"skipped"* with the reason)
-- release-notes page: the page and version written (and the group used), "already present", skipped (with the reason), or the error.
+- deploy notes: the items and their marks, and any still `[unconfirmed]`.
+- release-notes page: the page and version written (the group used and the tracked items), "already present",
+  skipped (with the reason, for example "no tracked item"), or the error.
 - companion changes (Step 6.3): each ticket and PR opened, or the change still missing; the deploy order; and the
   Configuration Notes text, as written by Step 6.5 or still to add by hand.
 - Jira comment: the ticket(s) commented on, "already linked", skipped (with the reason), or the error.

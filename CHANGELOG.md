@@ -61,6 +61,8 @@ reliably. Removed on that basis: `graphify`/`btw`, the playground skills, `symli
 
 ### Changed
 
+- **generate-pr-notes / ado-open-pr: deploy notes are tracked, not a release question.** Deploy notes list each migration, config key and infra change from the diff, and the author marks each `[track]`, `[track, prod differs]` or `[default]`. `ado-open-pr` no longer asks which release page; Step 6.5 writes only `[track]` items to this month's page (or `--release-page=<id>`).
+
 Repo:
 - **Install with `npx skills add jamesyang124/agent-skills`** (or the Claude Code plugin). Every skill's copy-install block is now one `npx skills add jamesyang124/agent-skills --skill <name> -g` line, and runtime paths are relative to the skill folder (`<skill-dir>/scripts/...`, `references/...`) so installed skills work outside this repo.
 - **Flat layout `skills/<name>/`** (was `.agent-settings/skills/{tools,workflows}/<name>/`, plus `own-skills/`), as in addyosmani/agent-skills; the README groups skills by area instead.
