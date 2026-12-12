@@ -20,6 +20,10 @@ usage:
                group_for_title() maps a conventional-commit PR title to a group (feat -> new; fix, perf,
                refactor, revert -> regression; anything else -> chore); --group-from-title TITLE uses it.
 
+--note         CATEGORY:TEXT, repeatable: add TEXT (`x` becomes <code>x</code>), after the tickets' Jira macros, under the
+               --notes-heading section ("Configuration Notes") > the service's item > CATEGORY (ENV, MIGRATION,
+               INFRA), creating the service and category items when missing; a text already there is skipped.
+
 --list         the most recently modified release-notes pages (title contains --title-contains),
                and whether this month's "YYYY-MMXX " page exists yet.
 --create-month use that month's "YYYY-MMXX " page; if it does not exist, copy the previous month's
@@ -164,6 +168,66 @@ def add_row(storage, heading, service, keys, server, server_id, group=None):
     return new, piece
 
 
+def _label(s, li_start):
+    """Text of the first <p> of the <li> at li_start: no tags, no trailing colon, lower case."""
+    p = re.compile(r"<p\b[^>]*>(.*?)</p>", re.S).search(s, li_start)
+    return re.sub(r"<[^>]+>|&nbsp;", "", p.group(1) if p else "").strip().rstrip(":").strip().lower()
+
+
+def _child(s, ul_start, label):
+    """(li_start, li_close) of the direct child <li> of the <ul> at ul_start whose label is `label`, else None."""
+    end, pos = _close_of(s, ul_start, "ul"), s.index(">", ul_start)
+    while True:
+        m = re.compile(r"<li\b").search(s, pos, end)
+        if not m:
+            return None
+        close = _close_of(s, m.start(), "li")
+        if _label(s, m.start()) == label:
+            return m.start(), close
+        pos = close + len("</li>")
+
+
+def insert_notes(storage, heading, service, category, texts, macros):
+    """Add one <li> per text under heading > service > category (each created when missing).
+    Return (new_storage, added_texts, piece). Only inserts; a text already in the category is skipped."""
+    h = re.search(r"<h[1-6]\b[^>]*>\s*" + re.escape(heading) + r"\s*</h[1-6]>", storage)
+    if not h:
+        raise LookupError(f'heading "{heading}" not found')
+    nxt = re.compile(r"<h[1-6]\b").search(storage, h.end())
+    stop = nxt.start() if nxt else len(storage)
+    top = re.compile(r"<ul\b[^>]*>").search(storage, h.end(), stop)
+    svc = top and _child(storage, top.start(), service.lower())
+    cat = None
+    if svc:
+        sub = re.compile(r"<ul\b[^>]*>").search(storage, svc[0] + 3, svc[1])
+        cat = sub and _child(storage, sub.start(), category.lower())
+        catul = cat and re.compile(r"<ul\b[^>]*>").search(storage, cat[0] + 3, cat[1])
+        have = re.sub(r"<[^>]+>", "", storage[cat[0]:cat[1]]) if cat else ""
+    else:
+        have = ""
+    html = {t: re.sub(r"`([^`]+)`", r"<code>\1</code>", escape(t)) for t in texts}
+    added = [t for t in texts if re.sub(r"<[^>]+>", "", html[t]) not in have]
+    if not added:
+        return storage, [], ""
+    items = "".join(f"<li><p>{' '.join(macros)} {html[t]}</p></li>" for t in added)
+    cat_li = f"<li><p>{escape(category)}</p><ul>{items}</ul></li>"
+    if not top:
+        pos, piece = h.end(), f"<ul><li><p>{escape(service.upper())}:</p><ul>{cat_li}</ul></li></ul>"
+    elif not svc:
+        pos, piece = _close_of(storage, top.start(), "ul"), f"<li><p>{escape(service.upper())}:</p><ul>{cat_li}</ul></li>"
+    elif not sub:
+        pos, piece = svc[1], f"<ul>{cat_li}</ul>"
+    elif not cat:
+        pos, piece = _close_of(storage, sub.start(), "ul"), cat_li
+    elif not catul:
+        pos, piece = cat[1], f"<ul>{items}</ul>"
+    else:
+        pos, piece = _close_of(storage, catul.start(), "ul"), items
+    new = storage[:pos] + piece + storage[pos:]
+    assert new[:pos] + new[pos + len(piece):] == storage
+    return new, added, piece
+
+
 def known_projects(storage):
     """Jira project keys that already have a Jira macro on the page."""
     return set(re.findall(r'<ac:parameter ac:name="key">([A-Z][A-Z0-9]+)-\d+</ac:parameter>', storage))
@@ -255,6 +319,9 @@ def main():
     ap.add_argument("--known-projects", action="store_true", help="skip tickets of projects not on the page yet")
     ap.add_argument("--group", choices=sorted(GROUP_LABELS), help="regression, new or chore group in the cell")
     ap.add_argument("--group-from-title", metavar="TITLE", help="pick --group from a conventional-commit PR title")
+    ap.add_argument("--note", action="append", default=[], metavar="CATEGORY:TEXT",
+                    help="add TEXT with the tickets under --notes-heading > service > CATEGORY (ENV, MIGRATION, INFRA)")
+    ap.add_argument("--notes-heading", default="Configuration Notes")
     ap.add_argument("--apply", action="store_true", help="write the change (default: dry run)")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
@@ -329,9 +396,25 @@ def main():
         print(f"service {a.service}: no row; adding one")
     print(f'page {page["id"]} v{page["version"]["number"]} "{page["title"]}"')
     print(f"service {a.service}: add {added or '-'}; already present {skipped or '-'}")
-    if not added:
+    pieces = [piece] if added else []
+    notes = {}
+    for n in a.note:
+        cat, _, text = n.partition(":")
+        notes.setdefault(cat.strip().upper(), []).append(text.strip())
+    macros = [jira_macro(server, server_id, k) for k in a.ticket]
+    for cat, texts in notes.items():
+        try:
+            new, done, p = insert_notes(new, a.notes_heading, a.service, cat, texts, macros)
+        except LookupError as e:
+            print(e)
+            return 2
+        print(f"{a.notes_heading} > {a.service} > {cat}: add {len(done)}; already present {len(texts) - len(done)}")
+        if done:
+            pieces.append(p)
+            added.append(f"{len(done)} {cat} note(s)")
+    if not pieces:
         return 0
-    print("inserted storage:\n  " + piece)
+    print("inserted storage:\n  " + "\n  ".join(pieces))
     before, expect = counts(orig), counts(new)
     print("element counts before -> after: " + ", ".join(
         f"{k} {before[k]}->{expect[k]}" for k in COUNTED if before[k] != expect[k] or k == 'ac:name="jira"'))
@@ -397,6 +480,20 @@ def self_test():
                     ("[PROJ-1][PROJ-2] perf: a", "regression"), ("[PROJ-1] docs(x): a", "chore"),
                     ("[PROJ-1] Fix drain", "chore"), ("refactor(api)!: a", "regression")]:
         assert group_for_title(t) == want, (t, group_for_title(t))
+    # notes: new service item, then existing service and category, then idempotent
+    up = "api-service".upper()
+    n1, d1, _ = insert_notes(page, "Configuration Notes", "api-service", "ENV", ["`A`: per env"], ["M1"])
+    assert d1 == ["`A`: per env"] and "<ul><li><p>" + up + ":</p><ul><li><p>ENV</p><ul><li><p>M1 <code>A</code>: per env" in n1
+    assert insert_notes(n1, "Configuration Notes", "api-service", "ENV", ["`A`: per env"], ["M1"])[1] == []
+    real = ('<h2>Configuration Notes</h2><ul><li><p>svc-x:</p><ul><li><p>ENV</p></li></ul></li>'
+            '<li><p>' + up + '</p><ul><li><p>MIGRATION</p><ul><li><p>old</p></li></ul></li></ul></li></ul><h2>Next</h2>')
+    n2, _, _ = insert_notes(real, "Configuration Notes", "api-service", "MIGRATION", ["m &amp; n"], ["M"])
+    assert n2.index("m &amp;amp; n") > n2.index("old") and n2.count("MIGRATION") == 1
+    n3, _, _ = insert_notes(n2, "Configuration Notes", "api-service", "ENV", ["e"], ["M"])
+    assert n3.count("<p>ENV</p>") == 2 and n3.index("<p>M e</p>") > n3.index(up) and n3.index("e</p>") < n3.index("Next")
+    n4, _, _ = insert_notes(real, "Configuration Notes", "svc-x", "ENV", ["g"], ["M"])
+    assert "<p>ENV</p><ul><li><p>M g</p></li></ul></li>" in n4
+    assert insert_notes(n3, "Configuration Notes", "api-service", "ENV", ["e"], ["M"])[1] == []
     print("self-test ok")
     return 0
 

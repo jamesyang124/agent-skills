@@ -148,14 +148,19 @@ You are a specialized agent for generating pull request notes. Follow these step
    **Deploy notes items and their marks** (the one place for these rules; `ado-open-pr` and `release-candidate`
    use them):
    - Extract every derivable item from the diff yourself; never ask a questionnaire: each migration script, each
-     env / config key added, renamed or removed (name and default from the diff), and each gateway, proxy, routing
-     or infra config change. One sub-bullet per item.
-   - End each item with one mark, set by the PR author:
+     env / config key added, renamed or removed, or whose default or meaning changes (name and default from the
+     diff), and each gateway, proxy, routing or infra config change. Leave out files used only by the local stack
+     or tests. One sub-bullet per item, under the line it belongs to, and tick each line that has items.
+   - Keys that share a prefix and a purpose and keep their defaults (limits, timeouts) may share one sub-bullet;
+     list on its own any key that may need its own mark (a switch, an allow-list, a URL).
+   - A change the diff only describes in a doc or runbook (a bucket policy, another repository's route, a
+     permission to grant) is a manual step outside the PR.
+   - End each item, on every line, with one mark, set by the PR author:
      - `[default]`: the default in the diff is right for every environment;
      - `[track]`: some environment needs its own value or a step at deploy time;
      - `[track, prod differs]`: as `[track]`, and the production value differs from the other environments.
-   - Generated notes mark every item `[unconfirmed]`; the author replaces it. A manual step outside the PR (a
-     console change, a secret to create, another team's deploy) is always `[track]`.
+   - Generated notes mark every item `[unconfirmed]`, and the author replaces it; a manual step outside the PR (a
+     console change, a secret to create, another team's deploy) is generated as `[track]` and needs no answer.
    - Only `[track]` items go to the release-notes page, where the lead tracks them. Never write a secret or a
      production value: the release owner asks for those at release time.
 

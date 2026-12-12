@@ -297,9 +297,11 @@ is created in the web UI, not through the API, so this skill applies it itself.
    ```
 
 5. **Confirm the deploy notes.** The sub-agent extracts the derivable items into Deploy notes and marks each
-   `[unconfirmed]` (rules and marks: generate-pr-notes step 4). When there is such an item, show the items in one
-   list and ask once: mark each `[default]`, `[track]` or `[track, prod differs]`, and add any manual step outside
-   this PR. Replace the marks in the body. With no item, ask nothing. Never ask which release the PR ships in. In a
+   `[unconfirmed]` (rules and marks: generate-pr-notes step 4). When there is such an item, show the items as one
+   numbered list (manual steps, already `[track]`, after it) and ask once:
+   *"Mark each item: `d` = the default is right everywhere, `t` = an environment needs its own value or a step,
+   `p` = `t` and prod differs (for example `1 t, 2 p, rest d`, or `all d`). Any other manual step outside this PR?"*
+   Replace the marks in the body. With no item, ask nothing. Never ask which release the PR ships in. In a
    non-interactive / headless run the items stay `[unconfirmed]`; the release owner checks them at lock-down.
 
 **Hard limit — 4000 characters.** `repo_pull_request_write` (`action: "create"`) rejects a `description` longer
@@ -417,13 +419,17 @@ Without this key, skip this step:
    `refactor`, `revert` → regression; anything else → chore. Testers read these groups to decide between a
    regression run and new test cases, so show the group and let the user change it with `--group <regression|new|chore>`.
 
-   It prints the exact storage it would insert, or that the ticket is already in that cell.
+   Add one `--note <ENV|MIGRATION|INFRA>:<text>` per `[track]` item (by the Deploy notes line it is under: env vars →
+   `ENV`, migration → `MIGRATION`, gateway / infra, deploy order and manual steps → `INFRA`). The text is the item without its mark; for
+   `[track, prod differs]` end it with `; prod: value from the release owner`. Never a secret or a production
+   value. The script adds it after the ticket's Jira macro under Configuration Notes > the service > the category,
+   creating those items when missing, and skips a text that is already there.
+
+   It prints the exact storage it would insert, or that the ticket and notes are already there.
 2. **Show the dry-run output and ask before writing.** On approval, run the same command with `--apply`.
    When Step 6.3 opened a companion ticket whose rule names a release-notes row, repeat the dry run and the
    question for that ticket with `--service <that row>`.
-3. **Configuration Notes**, on the same page: one line per `[track]` item, and the Step 6.3 text.
-   - Write the name and what needs doing, never a secret or a production value; for `[track, prod differs]` add
-     `prod: value from the release owner`.
+3. **Configuration Notes** from Step 6.3 (only when it drafted text), on the same page:
    - Read the page with `confluence_get_page` (`convert_to_markdown=false`) and keep its version number. If the
      storage has `<img`, the images were converted: stop and give the user the text to paste.
    - Write each item as operators scan it: the first line is the Jira macro(s), what it is and where it applies

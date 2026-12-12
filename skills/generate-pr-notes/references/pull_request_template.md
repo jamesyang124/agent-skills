@@ -19,9 +19,10 @@ What changed and why, in 2–4 sentences.
 
 ## Deploy notes
 - [ ] No config, migration or deploy-order change
-- [ ] Env vars / config, gateway / proxy / infra config (name, default; mark each `[track]`, `[track, prod differs]`, `[default]` or `[unconfirmed]`):
-- [ ] DB / schema migration (script, when to run it):
-- [ ] Deploy order, or a dependency on another PR:
+- [ ] Env vars / config (name, default; mark each `[track]`, `[track, prod differs]`, `[default]` or `[unconfirmed]`):
+- [ ] Gateway / proxy / infra config (file, change; mark each item the same way):
+- [ ] DB / schema migration (script, when to run it; mark each item):
+- [ ] Deploy order, or a dependency on another PR (mark each item):
 - [ ] Manual step outside this PR (what, where, when; `[track]`):
 
 ## Spec impact
