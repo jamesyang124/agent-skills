@@ -21,7 +21,7 @@ What changed and why, in 2–4 sentences.
 - [ ] No config, migration or deploy-order change
 - [ ] Env vars / config (name, default; mark each `[track]`, `[track, prod differs]`, `[default]` or `[unconfirmed]`):
 - [ ] Gateway / proxy / infra config (file, change; mark each item the same way):
-- [ ] DB / schema migration (script, when to run it; mark each item):
+- [ ] DB / schema migration (what it does, script path, when to run it; mark each item):
 - [ ] Deploy order, or a dependency on another PR (mark each item):
 - [ ] Manual step outside this PR (what, where, when; `[track]`):
 

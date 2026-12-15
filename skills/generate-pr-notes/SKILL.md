@@ -155,6 +155,12 @@ You are a specialized agent for generating pull request notes. Follow these step
      list on its own any key that may need its own mark (a switch, an allow-list, a URL).
    - A change the diff only describes in a doc or runbook (a bucket policy, another repository's route, a
      permission to grant) is a manual step outside the PR.
+   - Write each item as one short phrase on what it does, then where it is: the script or config path, or a link to the
+     other repository's PR. Do not paste SQL, YAML, JSON or a value that a repository already has: the release page
+     links to it. For a migration add the order, and a warning only when it changes how to run it, for example
+     `add the score table: scripts/migrations/20260101_add_score, before the API; quiet window [unconfirmed]`.
+   - A manual setting that no repository has (a bucket policy, a permission) is better added to this PR's README or
+     runbook: say so to the author, then point to it.
    - End each item, on every line, with one mark, set by the PR author:
      - `[default]`: the default in the diff is right for every environment;
      - `[track]`: some environment needs its own value or a step at deploy time;
