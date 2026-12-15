@@ -169,9 +169,10 @@ def add_row(storage, heading, service, keys, server, server_id, group=None):
 
 
 def _label(s, li_start):
-    """Text of the first <p> of the <li> at li_start: no tags, no trailing colon, lower case."""
+    """Text of the first <p> of the <li> at li_start: no tags, no trailing colon or ": NONE", lower case."""
     p = re.compile(r"<p\b[^>]*>(.*?)</p>", re.S).search(s, li_start)
-    return re.sub(r"<[^>]+>|&nbsp;", "", p.group(1) if p else "").strip().rstrip(":").strip().lower()
+    text = re.sub(r"<[^>]+>|&nbsp;", "", p.group(1) if p else "").strip().lower()
+    return re.sub(r":\s*(none)?$", "", text).strip()
 
 
 def _child(s, ul_start, label):
@@ -433,6 +434,9 @@ def main():
 
 
 def self_test():
+    empty = "<h2>Notes</h2><ul><li><p>MY-WEB: NONE</p></li></ul>"
+    filled = insert_notes(empty, "Notes", "my-web", "ENV", ["A=1"], [])[0]
+    assert filled.count("MY-WEB") == 1 and "A=1" in filled, filled
     head = '<h2 local-id="a">Services</h2>'
     row = lambda name, notes: f'<tr><td><p>{name}</p></td><td><p></p></td><td>{notes}</td></tr>'
     page = (head + '<table><tbody><tr><th><p>service</p></th><th><p>version</p></th>'
