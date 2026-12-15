@@ -20,7 +20,7 @@ usage:
                group_for_title() maps a conventional-commit PR title to a group (feat -> new; fix, perf,
                refactor, revert -> regression; anything else -> chore); --group-from-title TITLE uses it.
 
---note         CATEGORY:TEXT, repeatable: add TEXT (`x` becomes <code>x</code>), after the tickets' Jira macros, under the
+--note         CATEGORY:TEXT, repeatable: add TEXT (`x` becomes <code>x</code>), after links to the tickets, under the
                --notes-heading section ("Configuration Notes") > the service's item > CATEGORY (ENV, MIGRATION,
                INFRA), creating the service and category items when missing; a text already there is skipped.
 
@@ -188,8 +188,35 @@ def _child(s, ul_start, label):
         pos = close + len("</li>")
 
 
+def _headings(s, start, end):
+    """[(level, label, start, content_start)] of the headings in s[start:end]."""
+    return [(int(m.group(1)), re.sub(r"<[^>]+>|&nbsp;", "", m.group(2)).strip().rstrip(":").strip().lower(), m.start(), m.end())
+            for m in re.compile(r"<h([1-6])\b[^>]*>(.*?)</h\1>", re.S).finditer(s, start, end)]
+
+
+def _heading_slot(s, start, end, level, service, category):
+    """Where a note goes in a page whose services and categories are headings: (content_start, content_end, new headings).
+    A category that is a heading of its own next to the services (INFRA, OPERATIONS) is used when the service has none."""
+    subs = _headings(s, start, end)
+    top = min((x[0] for x in subs), default=level + 1)
+
+    def scope(h):
+        return next((x[2] for x in subs if x[2] > h[2] and x[0] <= h[0]), end)
+
+    svc = next((x for x in subs if x[0] == top and x[1] == service.lower()), None)
+    cat = svc and next((x for x in subs if svc[2] < x[2] < scope(svc) and x[1] == category.lower()), None)
+    cat = cat or next((x for x in subs if x[0] == top and x[1] == category.lower()), None)
+    if cat:
+        return cat[3], scope(cat), ""
+    new = f"<h{top + 1}>{escape(category)}</h{top + 1}>"
+    if svc:
+        return scope(svc), scope(svc), new
+    return end, end, f"<h{top}>{escape(service.upper())}</h{top}>" + new
+
+
 def insert_notes(storage, heading, service, category, texts, macros):
-    """Add one <li> per text under heading > service > category (each created when missing).
+    """Add one <li> per text under heading > service > category (each created when missing). Services and categories are
+    nested list items, or headings below `heading`.
     Return (new_storage, added_texts, piece). Only inserts; a text already in the category is skipped."""
     h = re.search(r"<h[1-6]\b[^>]*>\s*" + re.escape(heading) + r"\s*</h[1-6]>", storage)
     if not h:
@@ -206,13 +233,22 @@ def insert_notes(storage, heading, service, category, texts, macros):
         have = re.sub(r"<[^>]+>", "", storage[cat[0]:cat[1]]) if cat else ""
     else:
         have = ""
+    level = int(h.group(0)[2])
+    after = re.compile(rf"<h[1-{level}]\b").search(storage, h.end())
+    end = after.start() if after else len(storage)
+    slot = None
+    if not svc and _headings(storage, h.end(), end):
+        slot = _heading_slot(storage, h.end(), end, level, service, category)
+        have = re.sub(r"<[^>]+>", "", storage[slot[0]:slot[1]])
     html = {t: re.sub(r"`([^`]+)`", r"<code>\1</code>", escape(t)) for t in texts}
     added = [t for t in texts if re.sub(r"<[^>]+>", "", html[t]) not in have]
     if not added:
         return storage, [], ""
     items = "".join(f"<li><p>{' '.join(macros)} {html[t]}</p></li>" for t in added)
     cat_li = f"<li><p>{escape(category)}</p><ul>{items}</ul></li>"
-    if not top:
+    if slot:
+        pos, piece = slot[1], f"{slot[2]}<ul>{items}</ul>"
+    elif not top:
         pos, piece = h.end(), f"<ul><li><p>{escape(service.upper())}:</p><ul>{cat_li}</ul></li></ul>"
     elif not svc:
         pos, piece = _close_of(storage, top.start(), "ul"), f"<li><p>{escape(service.upper())}:</p><ul>{cat_li}</ul></li>"
@@ -402,7 +438,8 @@ def main():
     for n in a.note:
         cat, _, text = n.partition(":")
         notes.setdefault(cat.strip().upper(), []).append(text.strip())
-    macros = [jira_macro(server, server_id, k) for k in a.ticket]
+    site = c.base.removesuffix("/wiki")
+    macros = [f'<a href="{site}/browse/{k}">{k}</a>' for k in a.ticket]  # a Jira macro expands to the whole title
     for cat, texts in notes.items():
         try:
             new, done, p = insert_notes(new, a.notes_heading, a.service, cat, texts, macros)
@@ -437,6 +474,16 @@ def self_test():
     empty = "<h2>Notes</h2><ul><li><p>MY-WEB: NONE</p></li></ul>"
     filled = insert_notes(empty, "Notes", "my-web", "ENV", ["A=1"], [])[0]
     assert filled.count("MY-WEB") == 1 and "A=1" in filled, filled
+    titled = ("<h2>Notes</h2><h3>MY-API</h3><h4>MIGRATION</h4><table></table><h4>ENV</h4><p>x</p><h3>INFRA</h3><p>y</p>"
+              "<h3>MY-WEB</h3><h4>ENV</h4><p>z</p><h2>Other</h2>")
+    put = lambda service, cat, page=titled: insert_notes(page, "Notes", service, cat, ["A=1"], [])[0]
+    assert "<p>x</p><ul><li><p> A=1</p></li></ul><h3>INFRA" in put("my-api", "ENV")
+    assert "<table></table><ul><li><p> A=1</p></li></ul><h4>ENV" in put("my-api", "MIGRATION")
+    assert "<p>y</p><ul><li><p> A=1</p></li></ul><h3>MY-WEB" in put("my-api", "INFRA")
+    assert "<p>z</p><ul><li><p> A=1</p></li></ul><h2>Other" in put("my-web", "ENV")
+    assert "<p>z</p><h4>MIGRATION</h4><ul><li><p> A=1</p></li></ul><h2>Other" in put("my-web", "MIGRATION")
+    assert "<h3>NEW-APP</h3><h4>ENV</h4><ul><li><p> A=1</p></li></ul><h2>Other" in put("new-app", "ENV")
+    assert put("my-api", "ENV", put("my-api", "ENV")) == put("my-api", "ENV")
     head = '<h2 local-id="a">Services</h2>'
     row = lambda name, notes: f'<tr><td><p>{name}</p></td><td><p></p></td><td>{notes}</td></tr>'
     page = (head + '<table><tbody><tr><th><p>service</p></th><th><p>version</p></th>'

@@ -432,10 +432,10 @@ Without this key, skip this step:
 3. **Configuration Notes** from Step 6.3 (only when it drafted text), on the same page:
    - Read the page with `confluence_get_page` (`convert_to_markdown=false`) and keep its version number. If the
      storage has `<img`, the images were converted: stop and give the user the text to paste.
-   - Write each item as operators run it: the first line is the Jira macro(s), what it does in one short phrase and the
-     PR link; then numbered steps, each a link to the file or commit and the expected result. Link to what a
-     repository already has (a route's YAML, a script, a value) instead of pasting it; a code block is only for
-     something no repository has. Copy an existing Jira macro on the page and change only its key.
+   - Keep the page's layout. With headings per service and category, add the item to that section's table: what it
+     does in one short phrase, the ticket and PR as plain links (a Jira macro expands to the whole title), then one row
+     per step with the expected result. Link to what a repository already has (a route's YAML, a script, a value)
+     instead of pasting it; a code block is only for something no repository has.
    - Show the section before and after, and ask. Then write only that section with
      `confluence_update_page_section` (`content_format=storage`), resending its whole body; create the heading
      (for example **INFRA**) at the end of the Configuration Notes when it is missing. Check that `<ul>`, `<li>`
